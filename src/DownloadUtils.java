@@ -4,6 +4,10 @@ import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
 public class DownloadUtils {
 
@@ -12,12 +16,8 @@ public class DownloadUtils {
     private DownloadUtils() {}
 
     /**
-     * Sends an HTTP HEAD request and returns the Content-Length of the resource, or -1 if the server does not report one.
-     *
-     * @param fileUrl The URL of the resource.
-     * @return The content length in bytes, or -1.
-     * @throws IOException On network or I/O error.
-     * @throws URISyntaxException If fileUrl is not a valid URI.
+     * Sends an HTTP HEAD request and returns the Content-Length of the resource,
+     * or -1 if the server does not report one.
      */
     public static long httpContentLength(String fileUrl) throws IOException, URISyntaxException {
         HttpURLConnection conn = (HttpURLConnection) new URI(fileUrl).toURL().openConnection();
@@ -35,13 +35,6 @@ public class DownloadUtils {
      * pre-allocated RandomAccessFile at the given offset.
      * Uses the HTTP Range: bytes=start-end header. The server must
      * respond with HTTP 206 Partial Content; an IOException is thrown otherwise.
-     *
-     * @param fileUrl The URL of the file.
-     * @param raf An open RandomAccessFile to write into.
-     * @param startByte The first byte of the range (inclusive).
-     * @param endByte The last byte of the range (inclusive).
-     * @throws IOException If the server does not return HTTP 206, or on I/O error.
-     * @throws URISyntaxException If fileUrl is not a valid URI.
      */
     public static void httpRange(String fileUrl, RandomAccessFile raf, long startByte, long endByte)
             throws IOException, URISyntaxException {
@@ -74,38 +67,34 @@ public class DownloadUtils {
     }
 
     /**
-     * Performs a plain HTTP GET request and writes the full response body into
-     * a pre-allocated RandomAccessFile starting at offset 0.
-     *
-     * @param fileUrl The URL of the file.
-     * @param raf An open RandomAccessFile to write into.
-     * @throws IOException On network or I/O error.
-     * @throws URISyntaxException If fileUrl is not a valid URI.
+     * Computes the SHA-256 digest of a local file and returns it as a lowercase hex string.
      */
-    public static void httpGet(String fileUrl, RandomAccessFile raf)
-            throws IOException, URISyntaxException {
-
-        HttpURLConnection conn = (HttpURLConnection) new URI(fileUrl).toURL().openConnection();
-        conn.connect();
-
+    public static String computeSHA256(Path file) throws IOException {
         try {
-            int responseCode = conn.getResponseCode();
-            if (responseCode != HttpURLConnection.HTTP_OK) {
-                throw new IOException(
-                    "Expected HTTP 200 OK but got " + responseCode + " for: " + fileUrl
-                );
-            }
-
-            raf.seek(0);
-            try (InputStream in = conn.getInputStream()) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (InputStream in = Files.newInputStream(file)) {
                 byte[] buffer = new byte[BUFFER_SIZE];
                 int bytesRead;
                 while ((bytesRead = in.read(buffer)) != -1) {
-                    raf.write(buffer, 0, bytesRead);
+                    digest.update(buffer, 0, bytesRead);
                 }
             }
-        } finally {
-            conn.disconnect();
+            byte[] hash = digest.digest();
+            StringBuilder hex = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                hex.append(String.format("%02x", b));
+            }
+            return hex.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new RuntimeException("SHA-256 not available on this JVM", e);
         }
+    }
+
+    /**
+     * Check if HTTP status codes represent transient server-side
+     * or rate-limiting conditions that are safe to retry.
+     */
+    public static boolean isRetryableStatusCode(int code) {
+        return code == 429 || code == 500 || code == 502 || code == 503 || code == 504;
     }
 }
